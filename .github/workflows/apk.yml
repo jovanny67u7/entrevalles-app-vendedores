@@ -43,20 +43,32 @@ jobs:
       - name: Llave de firma
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/entrevalles.jks"
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/entrevalles.jks"
+            echo "FIRMADO=si" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Faltan los secretos ANDROID_KEYSTORE_*: se genera un APK de prueba (debug)."
+            echo "FIRMADO=no" >> "$GITHUB_ENV"
+          fi
 
       - name: Compilar APK
         working-directory: android
         env:
           VERSION_CODE: ${{ github.run_number }}
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/entrevalles.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Entrevalles-CRM-v1.0.${{ github.run_number }}.apk"
+          if [ "$FIRMADO" = "si" ]; then
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/entrevalles.jks"
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Entrevalles-CRM-v1.0.${{ github.run_number }}.apk"
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Entrevalles-CRM-v1.0.${{ github.run_number }}.apk"
+          fi
 
       - name: Subir APK (pestaña Actions)
         uses: actions/upload-artifact@v4
@@ -72,3 +84,5 @@ jobs:
           name: Entrevalles CRM v1.0.${{ github.run_number }}
           files: Entrevalles-CRM-v1.0.${{ github.run_number }}.apk
           make_latest: true
+          prerelease: ${{ env.FIRMADO != 'si' }}
+          body: ${{ env.FIRMADO == 'si' && 'APK firmado. Se instala encima de la versión anterior.' || 'APK de PRUEBA (sin la llave de firma). Para instalar el firmado después hay que desinstalar este.' }}
